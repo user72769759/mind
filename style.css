@@ -225,7 +225,7 @@ svg { fill: currentColor; stroke: currentColor; }
 /* ---------- mobile ---------- */
 @media (max-width: 600px) {
   .top { padding: calc(var(--top) + 14px) 16px 0; gap: 10px; }
-  #q { max-width: none; }
+  #q { max-width: none; font-size: 16px; }
   .card { width: 184px; padding: 12px 14px; }
   .card img { width: calc(100% + 28px); margin: -12px -14px 10px; }
   .card p { font-size: 13.5px; }
