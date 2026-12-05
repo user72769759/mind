@@ -3,5 +3,5 @@
 window.MIND_CONFIG = {
   url: 'https://vvhplqqvzvazopmrdies.supabase.co',
   key: 'sb_publishable_W5NbppH7dBor3i5QVG_s0w_snxtN7MI',
-  email: '',  // 로그인할 내 이메일
+  email: 'user72769759@gmail.com',
 };
