@@ -191,6 +191,7 @@ const Sync = {
     for (const r of rc.data) {
       seen.add(r.id);
       if (this.q.cards.has(r.id) || this.q.delCards.has(r.id) || r.id === dragging) continue;
+      if (Physics.running && S.cards.has(r.id) && S.cards.get(r.id).text === (r.text || '') && S.cards.get(r.id).imagePath === r.image_path) continue;
       const next = {
         id: r.id, text: r.text || '', imagePath: r.image_path, x: r.x, y: r.y,
         created: Date.parse(r.created_at), updated: Date.parse(r.updated_at),
@@ -227,6 +228,7 @@ const Sync = {
     markLinkTargets();
     drawEdges();
     updateEmpty();
+    Physics.reheat(0.15);
     if (!this.pending()) setSyncState('ok');
 
     for (const c of needImage) {

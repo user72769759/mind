@@ -92,6 +92,7 @@ function renderCard(c) {
     img.alt = '';
     img.draggable = false;
     img.decoding = 'async';
+    img.onload = () => measure(c);
     img.src = c.image;
     el.appendChild(img);
   }
@@ -103,6 +104,13 @@ function renderCard(c) {
   el.classList.toggle('photo-only', !c.text);
   placeCard(c);
   applyQuery(c);
+  measure(c);
+}
+
+function measure(c) {
+  if (!c.el) return;
+  c._w = c.el.offsetWidth || 216;
+  c._h = c.el.offsetHeight || 80;
 }
 
 function placeCard(c) {
@@ -217,7 +225,7 @@ viewport.addEventListener('pointerdown', e => {
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
   if (pointers.size === 2) {
-    if (g?.type === 'card') { g.el.classList.remove('dragging'); if (g.moved) saveCard(g.card); }
+    if (g?.type === 'card') { g.el.classList.remove('dragging'); if (g.moved) Physics.release(g.card); }
     const [p, q] = [...pointers.values()];
     g = { type: 'pinch', d0: Math.hypot(p.x - q.x, p.y - q.y), k0: S.view.k, w0: toWorld((p.x + q.x) / 2, (p.y + q.y) / 2) };
     return;
@@ -251,7 +259,7 @@ viewport.addEventListener('pointermove', e => {
   if (!g.moved && Math.hypot(dx, dy) < 5) return;
   if (!g.moved) {
     g.moved = true;
-    if (g.type === 'card') g.el.classList.add('dragging');
+    if (g.type === 'card') { g.el.classList.add('dragging'); Physics.grab(g.card); }
     if (g.type === 'pan') viewport.classList.add('panning');
   }
   if (g.type === 'card') {
@@ -283,7 +291,7 @@ function endPointer(e) {
 
   if (g.type === 'card') {
     g.el.classList.remove('dragging');
-    if (g.moved) { g.card.updated = Date.now(); saveCard(g.card); }
+    if (g.moved) Physics.release(g.card);
     else if (e.type === 'pointerup') onCardTap(g.card);
   } else if (g.type === 'pan') {
     if (g.moved) saveView();
@@ -335,6 +343,7 @@ function createCard({ text, image, x, y }) {
   renderCard(c);
   saveCard(c);
   updateEmpty();
+  Physics.reheat(0.3);
   return c;
 }
 
@@ -349,6 +358,7 @@ async function deleteCard(c) {
   DB.del('cards', c.id).catch(fail);
   drawEdges();
   updateEmpty();
+  Physics.reheat(0.2);
 }
 
 function newCardPosition() {
@@ -389,6 +399,7 @@ function toggleLink(a, b) {
   }
   markLinkTargets();
   drawEdges();
+  Physics.reheat(0.5);
 }
 
 function startLinkMode(id) {
@@ -556,50 +567,135 @@ function compressImage(file, max = 1600, q = 0.85) {
   });
 }
 
-/* ---------------- tidy (force layout) ---------------- */
-function tidy() {
-  const nodes = [...S.cards.values()];
-  if (nodes.length < 2) return;
-  nodes.forEach(n => { n.vx = 0; n.vy = 0; });
-  const linkList = [...S.links.values()].map(l => [S.cards.get(l.a), S.cards.get(l.b)]).filter(([a, b]) => a && b);
-  const cx = nodes.reduce((s, n) => s + n.x, 0) / nodes.length;
-  const cy = nodes.reduce((s, n) => s + n.y, 0) / nodes.length;
-  const FRAMES = 140;
-  let f = 0;
-  const step = () => {
-    const alpha = 1 - f / FRAMES;
-    for (let i = 0; i < nodes.length; i++) {
+/* ---------------- physics (옵시디언식 그래프) ----------------
+   - 이어진 카드: 용수철처럼 서로 당김 → 뭉침
+   - 이어지지 않은 카드: 살짝 밀어냄
+   - 모든 카드: 겹치지 않게 + 중심으로 아주 약하게
+   - 끌면 다시 살아나고, 잠잠해지면 멈추고 자리를 저장
+   ------------------------------------------------------------ */
+const Physics = {
+  alpha: 0,
+  target: 0,
+  running: false,
+  start: null,      // 움직이기 전 위치 (저장 비교용)
+  fitAfter: false,
+  reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+
+  LINK_LEN: 170,    // 이어진 카드 사이 거리
+  LINK_K: 0.1,      // 당기는 힘
+  REPEL: 1400,      // 이어지지 않은 카드끼리 밀어내는 힘
+  REPEL_RANGE: 520,
+  GRAVITY: 0.008,
+  GAP: 22,          // 카드 사이 최소 여백
+  DECAY: 0.62,
+
+  reheat(a = 0.3, fit = false) {
+    if (S.cards.size < 2) { if (fit) fitAll(); return; }
+    this.alpha = Math.max(this.alpha, a);
+    if (fit) this.fitAfter = true;
+    if (!this.running) {
+      this.running = true;
+      this.start = new Map([...S.cards.values()].map(c => [c.id, { x: c.x, y: c.y }]));
+      requestAnimationFrame(() => this.loop());
+    }
+  },
+
+  grab(c) { c.pinned = true; this.target = 0.25; this.reheat(0.25); },
+  release(c) { c.pinned = false; c.vx = c.vy = 0; this.target = 0; },
+
+  loop() {
+    const steps = this.reduced ? 300 : 1;
+    for (let i = 0; i < steps && this.running; i++) this.tick();
+    for (const c of S.cards.values()) if (c.el) placeCard(c);
+    drawEdges();
+    if (this.running) requestAnimationFrame(() => this.loop());
+  },
+
+  tick() {
+    const nodes = [...S.cards.values()];
+    const n = nodes.length;
+    const alpha = this.alpha;
+    const linked = new Set();
+    for (const l of S.links.values()) linked.add(l.id);
+
+    for (const c of nodes) { c.vx ??= 0; c.vy ??= 0; }
+
+    // 쌍마다: 밀어내기 / 겹침 풀기
+    for (let i = 0; i < n; i++) {
       const a = nodes[i];
-      for (let j = i + 1; j < nodes.length; j++) {
+      for (let j = i + 1; j < n; j++) {
         const b = nodes[j];
-        let dx = a.x - b.x, dy = a.y - b.y;
+        let dx = b.x - a.x, dy = b.y - a.y;
         if (!dx && !dy) { dx = Math.random() - .5; dy = Math.random() - .5; }
-        const d2 = Math.max(dx * dx + dy * dy, 400);
-        const d = Math.sqrt(d2);
-        const force = 90000 / d2 + (d < 260 ? (260 - d) * 0.05 : 0);
-        const fx = dx / d * force, fy = dy / d * force;
-        a.vx += fx; a.vy += fy; b.vx -= fx; b.vy -= fy;
+        const d = Math.hypot(dx, dy);
+        const ux = dx / d, uy = dy / d;
+
+        if (d < this.REPEL_RANGE && !linked.has(linkId(a.id, b.id))) {
+          const f = this.REPEL * alpha / Math.max(d, 60);
+          a.vx -= ux * f; a.vy -= uy * f;
+          b.vx += ux * f; b.vy += uy * f;
+        }
+
+        // 카드 모양(사각형) 겹침
+        const ox = ((a._w || 216) + (b._w || 216)) / 2 + this.GAP - Math.abs(dx);
+        const oy = ((a._h || 80) + (b._h || 80)) / 2 + this.GAP - Math.abs(dy);
+        if (ox > 0 && oy > 0) {
+          const push = 0.25;
+          if (ox * 0.6 < oy) {   // 가로로 푸는 쪽이 덜 움직일 때
+            const s = Math.sign(dx) || 1, m = ox * push;
+            a.vx -= s * m; b.vx += s * m;
+          } else {
+            const s = Math.sign(dy) || 1, m = oy * push;
+            a.vy -= s * m; b.vy += s * m;
+          }
+        }
       }
     }
-    for (const [a, b] of linkList) {
+
+    // 이어진 카드: 용수철
+    for (const l of S.links.values()) {
+      const a = S.cards.get(l.a), b = S.cards.get(l.b);
+      if (!a || !b) continue;
       const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
-      const force = (d - 300) * 0.03;
-      const fx = dx / d * force, fy = dy / d * force;
+      const f = (d - this.LINK_LEN) / d * this.LINK_K * alpha * 10;
+      const fx = dx * f * 0.5, fy = dy * f * 0.5;
       a.vx += fx; a.vy += fy; b.vx -= fx; b.vy -= fy;
     }
-    for (const n of nodes) {
-      n.vx += (cx - n.x) * 0.004; n.vy += (cy - n.y) * 0.004;
-      n.vx *= 0.55; n.vy *= 0.55;
-      n.x += clamp(n.vx * alpha, -40, 40);
-      n.y += clamp(n.vy * alpha, -40, 40);
-      placeCard(n);
+
+    // 중심으로 아주 약하게
+    let cx = 0, cy = 0;
+    for (const c of nodes) { cx += c.x; cy += c.y; }
+    cx /= n; cy /= n;
+
+    let moving = 0;
+    for (const c of nodes) {
+      c.vx += (cx - c.x) * this.GRAVITY * alpha;
+      c.vy += (cy - c.y) * this.GRAVITY * alpha;
+      c.vx *= this.DECAY; c.vy *= this.DECAY;
+      if (c.pinned) { c.vx = c.vy = 0; continue; }
+      c.x += clamp(c.vx, -50, 50);
+      c.y += clamp(c.vy, -50, 50);
+      moving = Math.max(moving, Math.abs(c.vx) + Math.abs(c.vy));
     }
-    drawEdges();
-    if (++f < FRAMES) requestAnimationFrame(step);
-    else { nodes.forEach(n => { delete n.vx; delete n.vy; saveCard(n); }); fitAll(); }
-  };
-  requestAnimationFrame(step);
-}
+
+    this.alpha += (this.target - this.alpha) * 0.025;
+    if (this.target === 0 && (this.alpha < 0.004 || (this.alpha < 0.05 && moving < 0.05))) this.settle();
+  },
+
+  settle() {
+    this.running = false;
+    this.alpha = 0;
+    for (const c of S.cards.values()) {
+      const p = this.start?.get(c.id);
+      delete c.vx; delete c.vy;
+      if (!p || Math.abs(p.x - c.x) > 1 || Math.abs(p.y - c.y) > 1) saveCard(c);
+    }
+    this.start = null;
+    if (this.fitAfter) { this.fitAfter = false; fitAll(); }
+  },
+};
+
+function tidy() { Physics.reheat(1, true); }
 
 /* ---------------- menu ---------------- */
 const menu = $('#menu');
@@ -675,7 +771,7 @@ $('#import-file').addEventListener('change', async e => {
       const link = { id, a, b, created: l.created || Date.now() };
       S.links.set(id, link); saveLink(link);
     }
-    drawEdges(); updateEmpty(); fitAll();
+    drawEdges(); updateEmpty(); Physics.reheat(1, true);
     toast(`생각 ${n}개를 가져왔습니다`);
   } catch { toast('가져올 수 없는 파일입니다'); }
 });
@@ -721,5 +817,6 @@ function toast(msg) {
   }
   drawEdges();
   updateEmpty();
+  Physics.reheat(0.3);
   Sync.start().catch(e => { console.warn(e); setSyncState('offline'); });
 })();
