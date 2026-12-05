@@ -30,6 +30,7 @@
       <hr>
       <button data-cmd="export">내보내기</button>
       <button data-cmd="import">가져오기</button>
+      <button data-cmd="lock" hidden>잠그기</button>
     </nav>
   </header>
 
@@ -69,6 +70,19 @@
   <input id="import-file" type="file" accept="application/json,.json" hidden>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+  <div id="gate" class="gate" hidden>
+    <form autocomplete="on">
+      <span class="mark">mind</span>
+      <input id="gate-user" type="email" name="username" autocomplete="username" hidden>
+      <input id="pw" type="password" name="password" placeholder="비밀번호" autocomplete="current-password" aria-label="비밀번호">
+      <button class="solid" type="submit">들어가기</button>
+      <p class="err" role="alert"></p>
+    </form>
+  </div>
+
+  <script src="config.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="sync.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

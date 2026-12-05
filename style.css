@@ -244,3 +244,29 @@ svg { fill: currentColor; stroke: currentColor; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* ---------- sync dot ---------- */
+.mark { position: relative; }
+.mark::after {
+  content: ''; position: absolute; right: -12px; top: 50%;
+  width: 5px; height: 5px; margin-top: -2px; border-radius: 50%;
+  background: transparent; transition: background .3s, border-color .3s;
+}
+.mark[data-sync="pending"]::after { border: 1px solid var(--muted); }
+.mark[data-sync="offline"]::after { background: #c2412d; }
+
+/* ---------- gate ---------- */
+.gate { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: var(--bg); transition: opacity .4s; }
+.gate.leaving { opacity: 0; }
+.gate form { display: flex; flex-direction: column; align-items: center; gap: 22px; width: min(280px, 80vw); }
+.gate .mark { font-size: 15px; margin-bottom: 18px; }
+.gate .mark::after { display: none; }
+#pw {
+  width: 100%; border: 0; border-bottom: 1px solid var(--faint); background: transparent; outline: none;
+  padding: 8px 0; font-size: 16px; text-align: center; letter-spacing: .2em;
+  transition: border-color .2s;
+}
+#pw:focus { border-bottom-color: var(--fg); }
+#pw::placeholder { letter-spacing: 0; color: var(--muted); }
+.gate form.busy { opacity: .5; pointer-events: none; }
+.gate .err { margin: 0; min-height: 1.4em; font-size: 13px; color: var(--muted); }

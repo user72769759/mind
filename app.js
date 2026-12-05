@@ -59,10 +59,12 @@ const DB = {
   get(s, k) { return this.run(s, 'readonly', st => st.get(k)); },
   put(s, v, k) { return this.run(s, 'readwrite', st => (k === undefined ? st.put(v) : st.put(v, k))); },
   del(s, k) { return this.run(s, 'readwrite', st => st.delete(k)); },
+  async close() { if (this._p) { (await this._p).close(); this._p = null; } },
 };
 
-const serialize = c => ({ id: c.id, text: c.text, image: c.image, x: c.x, y: c.y, created: c.created, updated: c.updated });
-const saveCard = c => DB.put('cards', serialize(c)).catch(fail);
+const serialize = c => ({ id: c.id, text: c.text, image: c.image, imagePath: c.imagePath || null, x: c.x, y: c.y, created: c.created, updated: c.updated });
+const saveCard = c => { Sync.dirty('cards', c.id); return DB.put('cards', serialize(c)).catch(fail); };
+const saveLink = l => { Sync.dirty('links', l.id); return DB.put('links', l).catch(fail); };
 let viewTimer;
 const saveView = () => { clearTimeout(viewTimer); viewTimer = setTimeout(() => DB.put('meta', { ...S.view }, 'view').catch(() => {}), 300); };
 function fail(e) { console.error(e); toast('저장하지 못했습니다'); }
@@ -338,8 +340,10 @@ function createCard({ text, image, x, y }) {
 
 async function deleteCard(c) {
   for (const l of [...S.links.values()]) {
-    if (l.a === c.id || l.b === c.id) { S.links.delete(l.id); DB.del('links', l.id).catch(fail); }
+    if (l.a === c.id || l.b === c.id) { S.links.delete(l.id); Sync.removed('links', l.id); DB.del('links', l.id).catch(fail); }
   }
+  Sync.trashFile(c.imagePath);
+  Sync.removed('cards', c.id);
   S.cards.delete(c.id);
   removeCardEl(c);
   DB.del('cards', c.id).catch(fail);
@@ -374,13 +378,14 @@ function toggleLink(a, b) {
   const id = linkId(a, b);
   if (S.links.has(id)) {
     S.links.delete(id);
+    Sync.removed('links', id);
     DB.del('links', id).catch(fail);
     toast('선을 끊었습니다');
   } else {
     const [x, y] = a < b ? [a, b] : [b, a];
     const l = { id, a: x, b: y, created: Date.now() };
     S.links.set(id, l);
-    DB.put('links', l).catch(fail);
+    saveLink(l);
   }
   markLinkTargets();
   drawEdges();
@@ -483,6 +488,7 @@ function commitSheet() {
   if (!text && !image) { closeSheet(); return null; }
   if (c) {
     if (c.text !== text || c.image !== image) {
+      if (c.image !== image && c.imagePath) { Sync.trashFile(c.imagePath); c.imagePath = null; }
       c.text = text; c.image = image; c.updated = Date.now();
       renderCard(c); saveCard(c);
     }
@@ -615,6 +621,7 @@ menu.addEventListener('click', async e => {
   if (cmd === 'copy') copyAll();
   if (cmd === 'export') exportJSON();
   if (cmd === 'import') $('#import-file').click();
+  if (cmd === 'lock') Sync.lock();
 });
 
 async function copyAll() {
@@ -657,7 +664,7 @@ $('#import-file').addEventListener('change', async e => {
       const c = { id: String(raw.id), text: String(raw.text || ''), image: typeof raw.image === 'string' && raw.image.startsWith('data:image/') ? raw.image : null,
         x: raw.x, y: raw.y, created: raw.created || Date.now(), updated: raw.updated || Date.now() };
       const old = S.cards.get(c.id);
-      if (old) { Object.assign(old, c); renderCard(old); saveCard(old); }
+      if (old) { if (old.imagePath && old.image !== c.image) { Sync.trashFile(old.imagePath); old.imagePath = null; } Object.assign(old, c); renderCard(old); saveCard(old); }
       else { S.cards.set(c.id, c); renderCard(c); saveCard(c); }
       n++;
     }
@@ -666,7 +673,7 @@ $('#import-file').addEventListener('change', async e => {
       const id = linkId(l.a, l.b);
       const [a, b] = l.a < l.b ? [l.a, l.b] : [l.b, l.a];
       const link = { id, a, b, created: l.created || Date.now() };
-      S.links.set(id, link); DB.put('links', link).catch(fail);
+      S.links.set(id, link); saveLink(link);
     }
     drawEdges(); updateEmpty(); fitAll();
     toast(`생각 ${n}개를 가져왔습니다`);
@@ -699,6 +706,7 @@ function toast(msg) {
 /* ---------------- boot ---------------- */
 (async function boot() {
   try {
+    await Sync.init();
     const [cards, links, view] = await Promise.all([DB.all('cards'), DB.all('links'), DB.get('meta', 'view')]);
     cards.forEach(c => S.cards.set(c.id, c));
     links.forEach(l => S.links.set(l.id, l));
@@ -713,4 +721,5 @@ function toast(msg) {
   }
   drawEdges();
   updateEmpty();
+  Sync.start().catch(e => { console.warn(e); setSyncState('offline'); });
 })();

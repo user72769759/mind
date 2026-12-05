@@ -14,8 +14,18 @@
 
 ## 저장
 
-지금은 브라우저의 IndexedDB에 저장됩니다. 기기와 브라우저마다 따로 저장되니,
-옮기거나 백업할 때는 **내보내기**로 JSON 파일을 받아 두세요.
+- 화면은 브라우저의 IndexedDB를 바로 씁니다 (빠르고, 오프라인에서도 동작).
+- `config.js`에 Supabase 정보를 넣으면 비밀번호로 잠기고, 모든 기기가 같은 생각을 봅니다.
+  바뀐 것은 대기열에 쌓였다가 올라가고, 앱으로 돌아올 때마다 새로 받아옵니다.
+- `mind` 글자 옆 점: 비어 있으면 동기화 완료, 테두리만 있으면 올리는 중, 빨간색이면 연결 끊김.
+- **···→ 잠그기**: 로그아웃하고 이 기기에 남은 데이터를 지웁니다.
+
+### Supabase 설정 (한 번만)
+
+1. SQL Editor에서 `supabase/schema.sql` 실행 (테이블, 보안 규칙, 비공개 사진 버킷)
+2. Authentication → Users → **Add user**: 내 이메일과 비밀번호, Auto Confirm 체크
+3. Authentication → Sign In / Providers → **Allow new users to sign up 끄기**
+4. `config.js`에 Project URL, publishable key, 내 이메일 입력
 
 ## 배포 (Cloudflare Pages)
 
