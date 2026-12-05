@@ -20,7 +20,7 @@ const Sync = {
   again: false,
 
   async init() {
-    if (!CFG.url || !CFG.key) return;            // 로컬 모드
+    if (!CFG.url || !CFG.key || !CFG.email) return;   // 로컬 모드
     if (!window.supabase) { toast('동기화를 불러오지 못했습니다'); return; }
     this.client = window.supabase.createClient(CFG.url, CFG.key, {
       auth: { persistSession: true, autoRefreshToken: true },
