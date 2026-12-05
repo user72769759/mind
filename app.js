@@ -225,7 +225,7 @@ viewport.addEventListener('pointerdown', e => {
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
   if (pointers.size === 2) {
-    if (g?.type === 'card') { g.el.classList.remove('dragging'); if (g.moved) Physics.release(g.card); }
+    if (g?.type === 'card') { stopHold(g); g.el.classList.remove('dragging'); if (g.moved) Physics.release(g.card); }
     const [p, q] = [...pointers.values()];
     g = { type: 'pinch', d0: Math.hypot(p.x - q.x, p.y - q.y), k0: S.view.k, w0: toWorld((p.x + q.x) / 2, (p.y + q.y) / 2) };
     return;
@@ -236,6 +236,7 @@ viewport.addEventListener('pointerdown', e => {
   if (el) {
     const card = S.cards.get(el.dataset.id);
     g = { type: 'card', card, el, sx: e.clientX, sy: e.clientY, ox: card.x, oy: card.y, moved: false };
+    startHold(g);
   } else {
     g = { type: 'pan', sx: e.clientX, sy: e.clientY, vx: S.view.x, vy: S.view.y, moved: false };
   }
@@ -259,6 +260,7 @@ viewport.addEventListener('pointermove', e => {
   if (!g.moved && Math.hypot(dx, dy) < 5) return;
   if (!g.moved) {
     g.moved = true;
+    stopHold(g);
     if (g.type === 'card') { g.el.classList.add('dragging'); Physics.grab(g.card); }
     if (g.type === 'pan') viewport.classList.add('panning');
   }
@@ -290,9 +292,10 @@ function endPointer(e) {
   viewport.classList.remove('panning');
 
   if (g.type === 'card') {
+    stopHold(g);
     g.el.classList.remove('dragging');
     if (g.moved) Physics.release(g.card);
-    else if (e.type === 'pointerup') onCardTap(g.card);
+    else if (e.type === 'pointerup' && !g.fired) onCardTap(g.card);
   } else if (g.type === 'pan') {
     if (g.moved) saveView();
     else if (e.type === 'pointerup') {
@@ -306,6 +309,18 @@ function endPointer(e) {
   g = null;
 }
 viewport.addEventListener('pointerup', endPointer);
+viewport.addEventListener('contextmenu', e => e.preventDefault());
+
+/* 길게 누르기 → 뉴런 점화. 누르고 있는 동안 계속 신호를 보냄 */
+function startHold(gs) {
+  gs.hold = setTimeout(() => {
+    if (g !== gs || gs.moved) return;
+    gs.fired = true;
+    Neuro.fire(gs.card);
+    gs.repeat = setInterval(() => { if (g === gs && !gs.moved) Neuro.fire(gs.card, true); }, 1700);
+  }, 420);
+}
+function stopHold(gs) { clearTimeout(gs.hold); clearInterval(gs.repeat); }
 viewport.addEventListener('pointercancel', endPointer);
 
 viewport.addEventListener('wheel', e => {
@@ -566,6 +581,106 @@ function compressImage(file, max = 1600, q = 0.85) {
     img.src = url;
   });
 }
+
+/* ---------------- neuro (뉴런 점화) ----------------
+   누른 카드가 켜지고, 빛이 선을 타고 이웃 카드로 번진다.
+   한 단계 건널 때마다 조금씩 약해지고, 한 번의 파동에서 카드는 한 번만 켜진다.
+   ------------------------------------------------------ */
+const pulseLayer = $('#pulse-layer');
+const glowBlur = $('#glow feGaussianBlur');
+const Neuro = {
+  pulses: [],
+  incoming: [],
+  raf: 0,
+  MAX_DEPTH: 6,
+  DECAY: 0.8,
+  SPEED: 0.75,         // px / ms (월드 좌표)
+  reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+  rgb: '',
+
+  color() {
+    return (this.rgb = getComputedStyle(document.documentElement).getPropertyValue('--glow').trim() || '255,176,72');
+  },
+
+  fire(src, again) {
+    this.color();
+    const wave = new Map([[src.id, 1]]);
+    this.light(src, 1, true);
+    this.spread(src, 1, 0, wave);
+    if (!again) navigator.vibrate?.(10);
+  },
+
+  spread(node, intensity, depth, wave) {
+    if (depth >= this.MAX_DEPTH) return;
+    const next = intensity * this.DECAY;
+    if (next < 0.2) return;
+    const now = performance.now();
+    for (const nid of neighbors(node.id)) {
+      if (wave.has(nid)) continue;
+      const to = S.cards.get(nid);
+      if (!to) continue;
+      const d = Math.hypot(to.x - node.x, to.y - node.y);
+      const dur = clamp(d / this.SPEED, 280, 1000);
+      if (this.reduced) {
+        setTimeout(() => this.arrive({ to, i: next, depth: depth + 1, wave }), 220);
+        continue;
+      }
+      this.incoming.push({ from: node, to, t0: now + 110, dur, i: next, depth: depth + 1, wave, arrived: false });
+    }
+    if (!this.raf && this.incoming.length) this.raf = requestAnimationFrame(t => this.frame(t));
+  },
+
+  arrive(p) {
+    if (p.wave.has(p.to.id) || !S.cards.has(p.to.id)) return;
+    p.wave.set(p.to.id, p.i);
+    this.light(p.to, p.i);
+    this.spread(p.to, p.i, p.depth, p.wave);
+  },
+
+  light(c, i, source) {
+    if (!c.el) return;
+    const g = this.rgb;
+    c.el.animate([
+      {
+        offset: source ? 0.1 : 0.18,
+        borderColor: `rgba(${g},${(0.95 * i).toFixed(2)})`,
+        boxShadow: `0 0 0 1px rgba(${g},${(0.85 * i).toFixed(2)}), 0 0 ${Math.round(14 + 30 * i)}px ${Math.round(2 + 8 * i)}px rgba(${g},${(0.5 * i).toFixed(2)})`,
+      },
+    ], { duration: source ? 1600 : 1300, easing: 'cubic-bezier(.2,.7,.3,1)' });
+  },
+
+  frame(now) {
+    this.pulses.push(...this.incoming);
+    this.incoming = [];
+    const k = S.view.k;
+    let h = '';
+    this.pulses = this.pulses.filter(p => {
+      const t = (now - p.t0) / p.dur;
+      if (t < 0) return true;
+      const a = p.from, b = p.to;
+      if (!S.cards.has(a.id) || !S.cards.has(b.id)) return false;
+      if (t >= 1 && !p.arrived) { p.arrived = true; this.arrive(p); }
+      const fade = t < 1 ? 1 : 1 - (now - p.t0 - p.dur) / 520;
+      if (fade <= 0) return false;
+      const e = Math.min(1, t);
+      const ease = e < .5 ? 2 * e * e : 1 - Math.pow(-2 * e + 2, 2) / 2;
+      const hx = a.x + (b.x - a.x) * ease, hy = a.y + (b.y - a.y) * ease;
+      const tail = Math.max(0, ease - 0.28);
+      const tx = a.x + (b.x - a.x) * tail, ty = a.y + (b.y - a.y) * tail;
+      const o = p.i * fade;
+      h += `<line class="lit" x1="${a.x}" y1="${a.y}" x2="${hx}" y2="${hy}" style="opacity:${(o * 0.5).toFixed(3)}"/>`;
+      if (t < 1) {
+        h += `<g class="head" style="opacity:${o.toFixed(3)}"><line class="comet" x1="${tx}" y1="${ty}" x2="${hx}" y2="${hy}"/>`
+          + `<circle class="spark" cx="${hx}" cy="${hy}" r="${(3.6 / k).toFixed(2)}"/></g>`;
+      }
+      return true;
+    });
+    pulseLayer.innerHTML = h;
+    glowBlur.setAttribute('stdDeviation', (3 / k).toFixed(2));
+    if (this.pulses.length || this.incoming.length) this.raf = requestAnimationFrame(t => this.frame(t));
+    else { this.raf = 0; pulseLayer.innerHTML = ''; }
+  },
+};
 
 /* ---------------- physics (옵시디언식 그래프) ----------------
    - 이어진 카드: 용수철처럼 서로 당김 → 뭉침

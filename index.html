@@ -14,6 +14,15 @@
   <main id="viewport" aria-label="생각의 지도">
     <div id="world">
       <svg id="edges" aria-hidden="true"></svg>
+      <svg id="pulses" aria-hidden="true">
+        <defs>
+          <filter id="glow" x="-100%" y="-100%" width="300%" height="300%">
+            <feGaussianBlur stdDeviation="3" result="b"/>
+            <feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+          </filter>
+        </defs>
+        <g id="pulse-layer"></g>
+      </svg>
     </div>
   </main>
 

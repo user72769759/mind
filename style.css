@@ -9,6 +9,7 @@
   --hair: rgba(0, 0, 0, .07);
   --shadow: 0 1px 2px rgba(0, 0, 0, .03), 0 8px 24px rgba(0, 0, 0, .04);
   --veil: rgba(247, 247, 245, .82);
+  --glow: 255, 168, 64;
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Helvetica Neue", sans-serif;
   --top: env(safe-area-inset-top, 0px);
   --bottom: env(safe-area-inset-bottom, 0px);
@@ -26,6 +27,7 @@
     --hair: rgba(255, 255, 255, .07);
     --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 24px rgba(0, 0, 0, .25);
     --veil: rgba(14, 14, 14, .82);
+    --glow: 255, 196, 120;
   }
 }
 
@@ -61,6 +63,12 @@ svg { fill: currentColor; stroke: currentColor; }
 }
 #edges line.hot { stroke: var(--line-hot); }
 #edges line.dim { opacity: .15; }
+#pulses { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+#pulses line { fill: none; stroke: rgb(var(--glow)); vector-effect: non-scaling-stroke; stroke-linecap: round; }
+#pulses line.lit { stroke-width: 1.5; }
+#pulses g.head { filter: url(#glow); }
+#pulses line.comet { stroke-width: 2.5; }
+#pulses circle.spark { fill: rgb(var(--glow)); }
 #edges line.ghost { stroke: var(--line-hot); stroke-dasharray: 3 4; }
 
 /* ---------- card ---------- */
