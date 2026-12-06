@@ -85,6 +85,8 @@ svg { fill: currentColor; stroke: currentColor; }
   transition: opacity .25s, box-shadow .2s, outline-color .2s;
   outline: 1px solid transparent;
   outline-offset: 3px;
+  will-change: transform;      /* 움직여도 다시 그리지 않고 합성만 */
+  contain: layout style;
 }
 .card:hover { box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 14px 32px rgba(0,0,0,.07); }
 .card p {

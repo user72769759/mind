@@ -64,6 +64,10 @@ const DB = {
 
 const serialize = c => ({ id: c.id, text: c.text, image: c.image, imagePath: c.imagePath || null, x: c.x, y: c.y, created: c.created, updated: c.updated });
 const saveCard = c => { Sync.dirty('cards', c.id); return DB.put('cards', serialize(c)).catch(fail); };
+const saveCards = cs => {
+  Sync.dirtyMany('cards', cs.map(c => c.id));
+  return DB.run('cards', 'readwrite', st => { for (const c of cs) st.put(serialize(c)); }).catch(fail);
+};
 const saveLink = l => { Sync.dirty('links', l.id); return DB.put('links', l).catch(fail); };
 let viewTimer;
 const saveView = () => { clearTimeout(viewTimer); viewTimer = setTimeout(() => DB.put('meta', { ...S.view }, 'view').catch(() => {}), 300); };
@@ -109,29 +113,39 @@ function renderCard(c) {
 
 function measure(c) {
   if (!c.el) return;
-  c._w = c.el.offsetWidth || 216;
-  c._h = c.el.offsetHeight || 80;
+  const w = c.el.offsetWidth || 216, h = c.el.offsetHeight || 80;
+  const changed = c._w && (Math.abs(c._w - w) > 1 || Math.abs(c._h - h) > 1);
+  c._w = w; c._h = h;
+  if (changed && typeof Physics !== 'undefined') Physics.reheat(0.15);
 }
 
 function placeCard(c) {
+  if (c._px === c.x && c._py === c.y) return;
+  c._px = c.x; c._py = c.y;
   c.el.style.transform = `translate(${c.x}px, ${c.y}px) translate(-50%, -50%)`;
 }
 
 function removeCardEl(c) { c.el?.remove(); c.el = null; }
 
-function drawEdges(ghost) {
-  let h = '';
+/* 선은 한 번 만들어 두고 좌표와 상태만 바꾼다 (매 프레임 다시 만들지 않음) */
+const edgeEls = new Map();   // link id -> <line>
+const SVGNS = 'http://www.w3.org/2000/svg';
+function drawEdges() {
+  for (const [id, el] of edgeEls) if (!S.links.has(id)) { el.remove(); edgeEls.delete(id); }
   for (const l of S.links.values()) {
     const a = S.cards.get(l.a), b = S.cards.get(l.b);
-    if (!a || !b) continue;
-    let cls = '';
-    if (S.hot && (l.a === S.hot || l.b === S.hot)) cls += ' hot';
-    if (S.linkFrom && (l.a === S.linkFrom || l.b === S.linkFrom)) cls += ' hot';
-    if (S.query && !(matches(a) && matches(b))) cls += ' dim';
-    h += `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" class="${cls.trim()}"/>`;
+    let el = edgeEls.get(l.id);
+    if (!a || !b) { if (el) { el.remove(); edgeEls.delete(l.id); } continue; }
+    if (!el) { el = document.createElementNS(SVGNS, 'line'); edges.appendChild(el); edgeEls.set(l.id, el); el._k = ''; }
+    if (el._x1 !== a.x || el._y1 !== a.y || el._x2 !== b.x || el._y2 !== b.y) {
+      el.setAttribute('x1', el._x1 = a.x); el.setAttribute('y1', el._y1 = a.y);
+      el.setAttribute('x2', el._x2 = b.x); el.setAttribute('y2', el._y2 = b.y);
+    }
+    const hot = (S.hot && (l.a === S.hot || l.b === S.hot)) || (S.linkFrom && (l.a === S.linkFrom || l.b === S.linkFrom));
+    const dim = S.query && !(matches(a) && matches(b));
+    const k = (hot ? 'hot' : '') + (dim ? ' dim' : '');
+    if (el._k !== k) { el._k = k; el.setAttribute('class', k); }
   }
-  if (ghost) h += `<line x1="${ghost.x1}" y1="${ghost.y1}" x2="${ghost.x2}" y2="${ghost.y2}" class="ghost"/>`;
-  edges.innerHTML = h;
 }
 
 function updateEmpty() { $('#empty').hidden = S.cards.size > 0; }
@@ -158,7 +172,7 @@ $('#q').addEventListener('keydown', e => {
 const toWorld = (sx, sy) => ({ x: (sx - S.view.x) / S.view.k, y: (sy - S.view.y) / S.view.k });
 
 function zoomAt(sx, sy, k) {
-  k = clamp(k, 0.15, 3);
+  k = clamp(k, 0.08, 3);
   const w = toWorld(sx, sy);
   S.view.k = k;
   S.view.x = sx - w.x * k;
@@ -201,7 +215,7 @@ function fitAll(instant) {
     y0 = Math.min(y0, c.y - h); y1 = Math.max(y1, c.y + h);
   }
   const pad = innerWidth < 600 ? 40 : 100;
-  const k = clamp(Math.min((innerWidth - pad * 2) / (x1 - x0), (innerHeight - pad * 2 - 80) / (y1 - y0)), 0.2, 1.1);
+  const k = clamp(Math.min((innerWidth - pad * 2) / (x1 - x0), (innerHeight - pad * 2 - 80) / (y1 - y0)), 0.08, 1.1);
   const to = { k, x: innerWidth / 2 - ((x0 + x1) / 2) * k, y: innerHeight / 2 - ((y0 + y1) / 2) * k };
   instant ? (Object.assign(S.view, to), applyView(), saveView()) : animateView(to);
 }
@@ -249,7 +263,7 @@ viewport.addEventListener('pointermove', e => {
 
   if (g.type === 'pinch' && pointers.size >= 2) {
     const [p, q] = [...pointers.values()];
-    const k = clamp(g.k0 * Math.hypot(p.x - q.x, p.y - q.y) / g.d0, 0.15, 3);
+    const k = clamp(g.k0 * Math.hypot(p.x - q.x, p.y - q.y) / g.d0, 0.08, 3);
     const mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2;
     S.view.k = k; S.view.x = mx - g.w0.x * k; S.view.y = my - g.w0.y * k;
     applyView();
@@ -683,26 +697,48 @@ const Neuro = {
 };
 
 /* ---------------- physics (옵시디언식 그래프) ----------------
-   - 이어진 카드: 용수철처럼 서로 당김 → 뭉침
-   - 이어지지 않은 카드: 살짝 밀어냄
-   - 모든 카드: 겹치지 않게 + 중심으로 아주 약하게
-   - 끌면 다시 살아나고, 잠잠해지면 멈추고 자리를 저장
+   - 모든 카드는 같은 높이에 놓이고 절대 겹치지 않는다 (사각형 충돌을 위치로 바로 풀어줌)
+   - 모든 카드는 서로 살짝 밀어낸다
+   - 이어진 카드는 용수철로 당겨 조금 더 가깝게. 선 길이는 카드 크기에 맞춰 정해진다
+   - x 좌표로 정렬해 가까운 쌍만 계산 (카드가 많아도 가볍게)
+   - 끌면 다시 살아나고, 잠잠해지면 멈추고 자리를 한 번에 저장
    ------------------------------------------------------------ */
 const Physics = {
   alpha: 0,
   target: 0,
   running: false,
-  start: null,      // 움직이기 전 위치 (저장 비교용)
+  start: null,
   fitAfter: false,
   reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
 
-  LINK_LEN: 170,    // 이어진 카드 사이 거리
-  LINK_K: 0.1,      // 당기는 힘
-  REPEL: 1400,      // 이어지지 않은 카드끼리 밀어내는 힘
-  REPEL_RANGE: 520,
-  GRAVITY: 0.008,
-  GAP: 22,          // 카드 사이 최소 여백
-  DECAY: 0.62,
+  GAP: 30,          // 카드 사이 최소 여백
+  REPEL: 900,       // 서로 밀어내는 힘 (이어진 카드끼리는 약하게)
+  REPEL_RANGE: 460,
+  LINK_EXTRA: 70,   // 이어진 카드: 서로 닿는 거리 + 이만큼
+  LINK_K: 0.06,
+  GRAVITY: 0.006,
+  DECAY: 0.6,
+
+  nodes: [], order: [], pairs: [], linked: new Set(), sig: '',
+
+  build() {
+    const sig = S.cards.size + ':' + S.links.size;
+    if (sig === this.sig && this.nodes.length === S.cards.size) return;
+    this.sig = sig;
+    this.nodes = [...S.cards.values()];
+    const idx = new Map(this.nodes.map((c, i) => [c.id, i]));
+    const n = this.nodes.length;
+    this.pairs = [];
+    this.linked = new Set();
+    for (const l of S.links.values()) {
+      const i = idx.get(l.a), j = idx.get(l.b);
+      if (i === undefined || j === undefined) continue;
+      this.pairs.push(i, j);
+      this.linked.add(i < j ? i * n + j : j * n + i);
+    }
+    this.order = this.nodes.map((_, i) => i);
+    for (const c of this.nodes) { c.vx ??= 0; c.vy ??= 0; c._w ||= 216; c._h ||= 80; }
+  },
 
   reheat(a = 0.3, fit = false) {
     if (S.cards.size < 2) { if (fit) fitAll(); return; }
@@ -715,97 +751,142 @@ const Physics = {
     }
   },
 
-  grab(c) { c.pinned = true; this.target = 0.25; this.reheat(0.25); },
+  grab(c) { c.pinned = true; this.target = 0.2; this.reheat(0.2); },
   release(c) { c.pinned = false; c.vx = c.vy = 0; this.target = 0; },
 
   loop() {
-    const steps = this.reduced ? 300 : 1;
+    if (!this.running) return;
+    const steps = this.reduced ? 400 : 1;
     for (let i = 0; i < steps && this.running; i++) this.tick();
     for (const c of S.cards.values()) if (c.el) placeCard(c);
     drawEdges();
     if (this.running) requestAnimationFrame(() => this.loop());
   },
 
+  // x 순서로 정렬 (거의 정렬된 상태라 삽입 정렬이 빠름)
+  sortX() {
+    const o = this.order, N = this.nodes;
+    for (let i = 1; i < o.length; i++) {
+      const v = o[i], x = N[v].x;
+      let j = i - 1;
+      while (j >= 0 && N[o[j]].x > x) { o[j + 1] = o[j]; j--; }
+      o[j + 1] = v;
+    }
+  },
+
   tick() {
-    const nodes = [...S.cards.values()];
-    const n = nodes.length;
-    const alpha = this.alpha;
-    const linked = new Set();
-    for (const l of S.links.values()) linked.add(l.id);
+    this.build();
+    const N = this.nodes, n = N.length, o = this.order, alpha = this.alpha;
+    if (n < 2) { this.settle(); return; }
+    this.sortX();
 
-    for (const c of nodes) { c.vx ??= 0; c.vy ??= 0; }
-
-    // 쌍마다: 밀어내기 / 겹침 풀기
-    for (let i = 0; i < n; i++) {
-      const a = nodes[i];
-      for (let j = i + 1; j < n; j++) {
-        const b = nodes[j];
-        let dx = b.x - a.x, dy = b.y - a.y;
-        if (!dx && !dy) { dx = Math.random() - .5; dy = Math.random() - .5; }
-        const d = Math.hypot(dx, dy);
-        const ux = dx / d, uy = dy / d;
-
-        if (d < this.REPEL_RANGE && !linked.has(linkId(a.id, b.id))) {
-          const f = this.REPEL * alpha / Math.max(d, 60);
-          a.vx -= ux * f; a.vy -= uy * f;
-          b.vx += ux * f; b.vy += uy * f;
-        }
-
-        // 카드 모양(사각형) 겹침
-        const ox = ((a._w || 216) + (b._w || 216)) / 2 + this.GAP - Math.abs(dx);
-        const oy = ((a._h || 80) + (b._h || 80)) / 2 + this.GAP - Math.abs(dy);
-        if (ox > 0 && oy > 0) {
-          const push = 0.25;
-          if (ox * 0.6 < oy) {   // 가로로 푸는 쪽이 덜 움직일 때
-            const s = Math.sign(dx) || 1, m = ox * push;
-            a.vx -= s * m; b.vx += s * m;
-          } else {
-            const s = Math.sign(dy) || 1, m = oy * push;
-            a.vy -= s * m; b.vy += s * m;
-          }
-        }
+    // 1) 서로 살짝 밀어내기 (가까운 쌍만)
+    const R = this.REPEL_RANGE;
+    for (let p = 0; p < n; p++) {
+      const i = o[p], a = N[i];
+      for (let q = p + 1; q < n; q++) {
+        const j = o[q], b = N[j];
+        const dx = b.x - a.x;
+        if (dx > R) break;
+        const dy = b.y - a.y;
+        if (dy > R || dy < -R) continue;
+        const d2 = dx * dx + dy * dy;
+        if (d2 > R * R) continue;
+        const d = Math.sqrt(d2) || 0.01;
+        const isLinked = this.linked.has(i < j ? i * n + j : j * n + i);
+        const f = (isLinked ? 0.3 : 1) * this.REPEL * alpha / Math.max(d, 80) / d;
+        const fx = dx * f, fy = dy * f;
+        a.vx -= fx; a.vy -= fy; b.vx += fx; b.vy += fy;
       }
     }
 
-    // 이어진 카드: 용수철
-    for (const l of S.links.values()) {
-      const a = S.cards.get(l.a), b = S.cards.get(l.b);
-      if (!a || !b) continue;
-      const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
-      const f = (d - this.LINK_LEN) / d * this.LINK_K * alpha * 10;
-      const fx = dx * f * 0.5, fy = dy * f * 0.5;
-      a.vx += fx; a.vy += fy; b.vx -= fx; b.vy -= fy;
+    // 2) 이어진 카드: 카드 크기에 맞춘 길이의 용수철
+    const P = this.pairs;
+    for (let k = 0; k < P.length; k += 2) {
+      const a = N[P[k]], b = N[P[k + 1]];
+      const dx = b.x - a.x, dy = b.y - a.y, d = Math.sqrt(dx * dx + dy * dy) || 1;
+      // 이 방향으로 두 카드가 닿는 거리
+      const ux = Math.abs(dx) / d, uy = Math.abs(dy) / d;
+      const hw = (a._w + b._w) / 2 + this.GAP, hh = (a._h + b._h) / 2 + this.GAP;
+      const touch = Math.min(ux > 1e-3 ? hw / ux : Infinity, uy > 1e-3 ? hh / uy : Infinity);
+      const rest = touch + this.LINK_EXTRA;
+      const f = (d - rest) / d * this.LINK_K * alpha * 6 * 0.5;
+      a.vx += dx * f; a.vy += dy * f; b.vx -= dx * f; b.vy -= dy * f;
     }
 
-    // 중심으로 아주 약하게
+    // 3) 중심으로 아주 약하게, 움직이기
     let cx = 0, cy = 0;
-    for (const c of nodes) { cx += c.x; cy += c.y; }
+    for (const c of N) { cx += c.x; cy += c.y; }
     cx /= n; cy /= n;
-
     let moving = 0;
-    for (const c of nodes) {
-      c.vx += (cx - c.x) * this.GRAVITY * alpha;
-      c.vy += (cy - c.y) * this.GRAVITY * alpha;
-      c.vx *= this.DECAY; c.vy *= this.DECAY;
+    for (const c of N) {
+      c.vx = (c.vx + (cx - c.x) * this.GRAVITY * alpha) * this.DECAY;
+      c.vy = (c.vy + (cy - c.y) * this.GRAVITY * alpha) * this.DECAY;
       if (c.pinned) { c.vx = c.vy = 0; continue; }
-      c.x += clamp(c.vx, -50, 50);
-      c.y += clamp(c.vy, -50, 50);
+      c.x += clamp(c.vx, -40, 40);
+      c.y += clamp(c.vy, -40, 40);
       moving = Math.max(moving, Math.abs(c.vx) + Math.abs(c.vy));
     }
 
-    this.alpha += (this.target - this.alpha) * 0.025;
-    if (this.target === 0 && (this.alpha < 0.004 || (this.alpha < 0.05 && moving < 0.05))) this.settle();
+    // 4) 겹침은 위치로 바로 풀기 — 어떤 카드도 다른 카드 위에 올라가지 않는다
+    this.separate(2);
+
+    this.alpha += (this.target - this.alpha) * 0.03;
+    if (this.target === 0 && (this.alpha < 0.005 || (this.alpha < 0.06 && moving < 0.04))) this.settle();
+  },
+
+  // 겹친 쌍을 덜 움직이는 축으로 밀어낸다. 겹침이 남아 있으면 true
+  separate(passes) {
+    const N = this.nodes, n = N.length, o = this.order, G = this.GAP;
+    let any = false;
+    let maxW = 0;
+    for (const c of N) if (c._w > maxW) maxW = c._w;
+    for (let pass = 0; pass < passes; pass++) {
+      this.sortX();
+      let found = false;
+      for (let p = 0; p < n; p++) {
+        const a = N[o[p]];
+        for (let q = p + 1; q < n; q++) {
+          const b = N[o[q]];
+          const dx = b.x - a.x;
+          if (dx >= maxW + G) break;
+          const ox = (a._w + b._w) / 2 + G - Math.abs(dx);
+          if (ox <= 0) continue;
+          const dy = b.y - a.y;
+          const oy = (a._h + b._h) / 2 + G - Math.abs(dy);
+          if (oy <= 0) continue;
+          found = true;
+          const wa = a.pinned ? 0 : b.pinned ? 1 : 0.5, wb = 1 - wa;
+          if (ox < oy) {
+            const s = dx === 0 ? (p % 2 ? 1 : -1) : Math.sign(dx);
+            a.x -= s * ox * wa; b.x += s * ox * wb;
+          } else {
+            const s = dy === 0 ? (q % 2 ? 1 : -1) : Math.sign(dy);
+            a.y -= s * oy * wa; b.y += s * oy * wb;
+          }
+        }
+      }
+      if (!found) break;
+      any = true;
+    }
+    return any;
   },
 
   settle() {
+    this.build();
+    for (let k = 0; k < 80 && this.separate(1); k++);   // 남은 겹침을 끝까지 정리
     this.running = false;
     this.alpha = 0;
+    for (const c of S.cards.values()) { if (c.el) placeCard(c); }
+    drawEdges();
+    const moved = [];
     for (const c of S.cards.values()) {
       const p = this.start?.get(c.id);
-      delete c.vx; delete c.vy;
-      if (!p || Math.abs(p.x - c.x) > 1 || Math.abs(p.y - c.y) > 1) saveCard(c);
+      c.vx = c.vy = 0;
+      if (!p || Math.abs(p.x - c.x) > 1 || Math.abs(p.y - c.y) > 1) moved.push(c);
     }
     this.start = null;
+    if (moved.length) saveCards(moved);
     if (this.fitAfter) { this.fitAfter = false; fitAll(); }
   },
 };

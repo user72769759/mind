@@ -70,6 +70,13 @@ const Sync = {
     this.schedule();
   },
 
+  dirtyMany(kind, ids) {
+    if (!this.enabled || !ids.length) return;
+    for (const id of ids) { this.q[kind].add(id); this.q[kind === 'cards' ? 'delCards' : 'delLinks'].delete(id); }
+    this.saveQ();
+    this.schedule();
+  },
+
   removed(kind, id) {
     if (!this.enabled) return;
     this.q[kind].delete(id);
