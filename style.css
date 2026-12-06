@@ -54,7 +54,7 @@ svg { fill: currentColor; stroke: currentColor; }
   user-select: none; -webkit-user-select: none;
 }
 #viewport.panning { cursor: grabbing; }
-#world { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+#world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 #edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; fill: none; }
 #edges line {
   stroke: var(--line); stroke-width: 1;
@@ -85,7 +85,6 @@ svg { fill: currentColor; stroke: currentColor; }
   transition: opacity .25s, box-shadow .2s, outline-color .2s;
   outline: 1px solid transparent;
   outline-offset: 3px;
-  will-change: transform;      /* 움직여도 다시 그리지 않고 합성만 */
   contain: layout style;
 }
 .card:hover { box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 14px 32px rgba(0,0,0,.07); }
@@ -107,6 +106,7 @@ svg { fill: currentColor; stroke: currentColor; }
 .card.photo-only img { width: 100%; margin: 0; border-radius: 13px; }
 .card.dragging { box-shadow: 0 2px 4px rgba(0,0,0,.05), 0 20px 40px rgba(0,0,0,.1); z-index: 2; }
 .card.dim { opacity: .18; }
+.card.off { visibility: hidden; }   /* 화면 밖 카드는 그리지 않음 */
 .card.source { outline-color: var(--fg); }
 .card.linked { outline-color: var(--faint); }
 .card.flash { animation: flash 1.2s ease; }

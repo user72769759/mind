@@ -77,6 +77,26 @@ function fail(e) { console.error(e); toast('저장하지 못했습니다'); }
 function applyView() {
   const { x, y, k } = S.view;
   world.style.transform = `translate(${x}px, ${y}px) scale(${k})`;
+  scheduleCull();
+}
+
+/* 화면 밖 카드는 숨겨서 그리지 않는다 (카드가 많아도 메모리·그리기 부담이 화면 안 카드만큼만) */
+let cullQueued = false;
+function scheduleCull() {
+  if (cullQueued) return;
+  cullQueued = true;
+  requestAnimationFrame(() => { cullQueued = false; cull(); });
+}
+function cull() {
+  const { x, y, k } = S.view, m = 160 / k;
+  const x0 = -x / k - m, x1 = (innerWidth - x) / k + m;
+  const y0 = -y / k - m, y1 = (innerHeight - y) / k + m;
+  for (const c of S.cards.values()) {
+    if (!c.el) continue;
+    const hw = (c._w || 216) / 2, hh = (c._h || 80) / 2;
+    const off = c.x + hw < x0 || c.x - hw > x1 || c.y + hh < y0 || c.y - hh > y1;
+    if (off !== c._off) { c._off = off; c.el.classList.toggle('off', off); }
+  }
 }
 
 function renderCard(c) {
@@ -372,6 +392,7 @@ function createCard({ text, image, x, y }) {
   renderCard(c);
   saveCard(c);
   updateEmpty();
+  scheduleCull();
   Physics.reheat(0.3);
   return c;
 }
@@ -760,6 +781,7 @@ const Physics = {
     for (let i = 0; i < steps && this.running; i++) this.tick();
     for (const c of S.cards.values()) if (c.el) placeCard(c);
     drawEdges();
+    cull();
     if (this.running) requestAnimationFrame(() => this.loop());
   },
 
@@ -870,6 +892,20 @@ const Physics = {
       any = true;
     }
     return any;
+  },
+
+  // 애니메이션 없이 겹침만 바로 정리 (앱을 열 때, 다른 기기에서 받아올 때)
+  relax() {
+    if (S.cards.size < 2 || this.running) return;
+    this.build();
+    const before = new Map(this.nodes.map(c => [c, c.x * 1e6 + c.y]));
+    let changed = false;
+    for (let k = 0; k < 150 && this.separate(1); k++) changed = true;
+    if (!changed) return;
+    const moved = this.nodes.filter(c => before.get(c) !== c.x * 1e6 + c.y);
+    for (const c of moved) if (c.el) placeCard(c);
+    drawEdges();
+    if (moved.length) saveCards(moved);
   },
 
   settle() {
@@ -1011,8 +1047,9 @@ function toast(msg) {
     fitAll(true);
     toast('이 브라우저에서는 저장할 수 없습니다');
   }
+  Physics.relax();
   drawEdges();
   updateEmpty();
-  Physics.reheat(0.3);
+  scheduleCull();
   Sync.start().catch(e => { console.warn(e); setSyncState('offline'); });
 })();

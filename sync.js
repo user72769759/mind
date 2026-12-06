@@ -235,7 +235,8 @@ const Sync = {
     markLinkTargets();
     drawEdges();
     updateEmpty();
-    Physics.reheat(0.15);
+    Physics.relax();
+    scheduleCull();
     if (!this.pending()) setSyncState('ok');
 
     for (const c of needImage) {
